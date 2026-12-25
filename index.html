@@ -63,6 +63,7 @@
       height: 100%;
       object-fit: cover;
       transition: transform .1s ease-out;
+      transform-origin: center center;
     }
 
     #overlay-box {
@@ -182,6 +183,46 @@
       fill: currentColor;
     }
 
+    .zoom-btn-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-width: 70px;
+    }
+
+    .zoom-btn-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .zoom-step-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, .6);
+      background: rgba(255, 255, 255, .12);
+      color: #fff;
+      font-size: 18px;
+      font-weight: bold;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .zoom-step-btn:active {
+      background: rgba(255, 179, 0, .35);
+      border-color: #ffb300;
+    }
+
+    .zoom-btn-caption {
+      color: #fff;
+      font-size: 11px;
+      font-family: monospace;
+    }
+
     #shutter-btn {
       width: 68px;
       height: 68px;
@@ -222,43 +263,12 @@
 
     #canvas { display: none; }
 
-    /* Forced Landscape UI Layout (camera stays untouched) */
-    #app.force-landscape {
-      flex-direction: row;
-    }
-
-    #app.force-landscape header {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: calc(100% - 100px);
-      background: linear-gradient(to bottom, rgba(0, 0, 0, .7), transparent);
-    }
-
-    #app.force-landscape #controls {
-      width: 100px;
-      height: 100%;
-      flex-direction: column;
-      padding: 20px 0;
-    }
-
-    #app.force-landscape #zoom-widget {
-      right: 115px;
-    }
-
-    #app.force-landscape #overlay-box {
-      bottom: 15px;
-      left: 15px;
-      right: 115px;
-      max-width: 450px;
-    }
-
     @media (orientation: landscape) {
-      #app:not(.force-portrait) {
+      #app {
         flex-direction: row;
       }
 
-      #app:not(.force-portrait) header {
+      header {
         position: absolute;
         top: 0;
         left: 0;
@@ -266,18 +276,18 @@
         background: linear-gradient(to bottom, rgba(0, 0, 0, .7), transparent);
       }
 
-      #app:not(.force-portrait) #controls {
+      #controls {
         width: 100px;
         height: 100%;
         flex-direction: column;
         padding: 20px 0;
       }
 
-      #app:not(.force-portrait) #zoom-widget {
+      #zoom-widget {
         right: 115px;
       }
 
-      #app:not(.force-portrait) #overlay-box {
+      #overlay-box {
         bottom: 15px;
         left: 15px;
         right: 115px;
@@ -362,12 +372,13 @@
         <div></div>
       </div>
 
-      <button class="ctrl-btn" id="orient-btn" onclick="cycleOrientation()">
-        <svg viewBox="0 0 24 24">
-          <path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/>
-        </svg>
-        <span id="orient-label">Auto</span>
-      </button>
+      <div class="zoom-btn-group" id="zoom-btn-group">
+        <div class="zoom-btn-row">
+          <button type="button" class="zoom-step-btn" id="zoom-out-btn" onclick="stepZoom(-0.5)" aria-label="Zoom Out">−</button>
+          <button type="button" class="zoom-step-btn" id="zoom-in-btn" onclick="stepZoom(0.5)" aria-label="Zoom In">+</button>
+        </div>
+        <span class="zoom-btn-caption" id="zoom-btn-label">Zoom 1.0x</span>
+      </div>
 
     </div>
   </div>
@@ -385,16 +396,14 @@
     let baseImageBlob = null;
     let initialTouchDist = 0;
     let locationRequestActive = false;
-    let orientationMode = "auto"; // "auto" | "portrait" | "landscape"
     let autoDownloadTimer = null;
 
-    const appEl = document.getElementById("app");
     const videoEl = document.getElementById("video");
     const canvasEl = document.getElementById("canvas");
     const zoomSlider = document.getElementById("zoom-slider");
     const zoomValueDisplay = document.getElementById("zoom-value");
+    const zoomBtnLabel = document.getElementById("zoom-btn-label");
     const toastEl = document.getElementById("toast");
-    const orientLabel = document.getElementById("orient-label");
     const shutterBtn = document.getElementById("shutter-btn");
     const switchBtn = document.getElementById("switch-btn");
     const viewWrapper = document.getElementById("view-wrapper");
@@ -408,37 +417,6 @@
       setTimeout(() => {
         toastEl.style.display = "none";
       }, 3000);
-    }
-
-    function applyOrientationUI(mode) {
-      orientationMode = mode;
-      appEl.classList.remove("force-landscape", "force-portrait");
-
-      if (mode === "landscape") {
-        appEl.classList.add("force-landscape");
-        orientLabel.textContent = "Landscape";
-      } else if (mode === "portrait") {
-        appEl.classList.add("force-portrait");
-        orientLabel.textContent = "Portrait";
-      } else {
-        orientLabel.textContent = "Auto";
-      }
-
-      if (videoStream && videoEl.paused) {
-        videoEl.play().catch(() => {});
-      }
-    }
-
-    function cycleOrientation() {
-      const next =
-        orientationMode === "auto"
-          ? "landscape"
-          : orientationMode === "landscape"
-          ? "portrait"
-          : "auto";
-
-      applyOrientationUI(next);
-      showToast(`Layout: ${orientLabel.textContent}`);
     }
 
     async function killCameraTracks() {
@@ -515,9 +493,13 @@
     }
 
     function applyZoomSetting(value) {
-      activeZoom = parseFloat(value);
+      const minZoom = parseFloat(zoomSlider.min) || 1;
+      const maxZoom = parseFloat(zoomSlider.max) || maxZoomSupported || 5;
+      activeZoom = Math.min(Math.max(parseFloat(value) || 1, minZoom), maxZoom);
+
       zoomSlider.value = activeZoom;
       zoomValueDisplay.textContent = activeZoom.toFixed(1) + "x";
+      zoomBtnLabel.textContent = "Zoom " + activeZoom.toFixed(1) + "x";
 
       if (videoStream) {
         const tracks = videoStream.getVideoTracks();
@@ -533,6 +515,10 @@
       }
 
       videoEl.style.transform = `scale(${activeZoom})`;
+    }
+
+    function stepZoom(delta) {
+      applyZoomSetting(activeZoom + delta);
     }
 
     zoomSlider.addEventListener("input", (e) => {
@@ -1039,12 +1025,12 @@
 
           shutterBtn.classList.remove("disabled");
 
-          showToast("Captured! Downloading in 2s...");
+          showToast("Captured! Downloading in 1s...");
 
           autoDownloadTimer = setTimeout(() => {
             saveToGallery();
             autoDownloadTimer = null;
-          }, 2000);
+          }, 1000);
 
         },
         "image/jpeg",
@@ -1071,7 +1057,7 @@
 
       setTimeout(() => {
         URL.revokeObjectURL(url);
-        alert("Downloaded Successfully!");
+        showToast("Downloaded Successfully!");
       }, 300);
     }
 
