@@ -247,18 +247,60 @@
       pointer-events: none;
     }
 
+    /* Colorful Toast Popup */
     #toast {
       position: absolute;
-      top: 70px;
+      top: 68px;
       left: 50%;
-      transform: translateX(-50%);
-      background: rgba(229, 57, 53, .9);
+      transform: translateX(-50%) translateY(-8px) scale(0.95);
+      background: linear-gradient(135deg, #00c853, #009688);
       color: #fff;
-      padding: 10px 20px;
-      border-radius: 20px;
-      font-size: 13px;
+      padding: 11px 22px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
       z-index: 20;
       display: none;
+      align-items: center;
+      gap: 8px;
+      border: 1.5px solid rgba(255, 255, 255, 0.45);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4), 0 0 18px rgba(0, 200, 83, 0.45);
+      opacity: 0;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      white-space: nowrap;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    #toast.toast-success {
+      background: linear-gradient(135deg, #00c853, #00b0ff);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4), 0 0 20px rgba(0, 200, 83, 0.55);
+    }
+
+    #toast.toast-info {
+      background: linear-gradient(135deg, #ff9800, #ff5722);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4), 0 0 18px rgba(255, 152, 0, 0.45);
+    }
+
+    #toast.toast-error {
+      background: linear-gradient(135deg, #e53935, #ad1457);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4), 0 0 18px rgba(229, 57, 53, 0.45);
+    }
+
+    .toast-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.25);
+      font-size: 12px;
+      line-height: 1;
     }
 
     #canvas { display: none; }
@@ -306,6 +348,7 @@
       .loc-details { font-size: .69rem; }
       .brand-watermark { font-size: .72rem; }
       #overlay-box { gap: 7px; padding: 7px; }
+      #toast { font-size: 12px; padding: 9px 16px; }
     }
   </style>
 </head>
@@ -397,6 +440,8 @@
     let initialTouchDist = 0;
     let locationRequestActive = false;
     let autoDownloadTimer = null;
+    let toastHideTimer = null;
+    let audioCtx = null;
 
     const videoEl = document.getElementById("video");
     const canvasEl = document.getElementById("canvas");
@@ -410,13 +455,93 @@
     const miniMapCanvas = document.getElementById("mini-map");
     const miniMapCtx = miniMapCanvas.getContext("2d");
 
-    function showToast(msg) {
-      toastEl.textContent = msg;
-      toastEl.style.display = "block";
+    function showToast(msg, type = "info", duration = 2600) {
+      if (toastHideTimer) {
+        clearTimeout(toastHideTimer);
+        toastHideTimer = null;
+      }
 
-      setTimeout(() => {
-        toastEl.style.display = "none";
-      }, 3000);
+      const badgeMap = {
+        success: "✓",
+        error: "!",
+        info: "📸"
+      };
+
+      toastEl.className = `toast-${type}`;
+      toastEl.innerHTML = `<span class="toast-badge">${badgeMap[type] || "✓"}</span><span>${msg}</span>`;
+      toastEl.style.display = "inline-flex";
+
+      requestAnimationFrame(() => {
+        toastEl.classList.add("show");
+      });
+
+      toastHideTimer = setTimeout(() => {
+        toastEl.classList.remove("show");
+        toastHideTimer = setTimeout(() => {
+          toastEl.style.display = "none";
+        }, 220);
+      }, duration);
+    }
+
+    function playShutterSound() {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+
+        const now = audioCtx.currentTime;
+
+        // Crisp mechanical noise burst for shutter click
+        const bufferSize = Math.floor(audioCtx.sampleRate * 0.065);
+        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+        }
+
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = noiseBuffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(1900, now);
+        filter.Q.setValueAtTime(1.1, now);
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.55, now + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        noise.start(now);
+        noise.stop(now + 0.07);
+
+        // Subtle second click (mirror/blade return)
+        const osc = audioCtx.createOscillator();
+        const oscGain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(520, now + 0.045);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.085);
+
+        oscGain.gain.setValueAtTime(0.001, now + 0.045);
+        oscGain.gain.exponentialRampToValueAtTime(0.18, now + 0.05);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        osc.connect(oscGain);
+        oscGain.connect(audioCtx.destination);
+
+        osc.start(now + 0.045);
+        osc.stop(now + 0.095);
+      } catch (e) {}
     }
 
     async function killCameraTracks() {
@@ -458,7 +583,7 @@
           await videoEl.play().catch(() => {});
 
         } catch (fallbackErr) {
-          showToast("Camera Access Error");
+          showToast("Camera Access Error", "error");
           return;
         }
       }
@@ -858,6 +983,7 @@
 
       if (!videoStream) return;
 
+      playShutterSound();
       shutterBtn.classList.add("disabled");
       if (autoDownloadTimer) {
         clearTimeout(autoDownloadTimer);
@@ -1017,7 +1143,7 @@
 
           if (!blob) {
             shutterBtn.classList.remove("disabled");
-            showToast("Photo Capture Failed");
+            showToast("Photo Capture Failed", "error");
             return;
           }
 
@@ -1025,7 +1151,7 @@
 
           shutterBtn.classList.remove("disabled");
 
-          showToast("Captured! Downloading in 1s...");
+          showToast("Captured! Saving in 1s...", "info", 1200);
 
           autoDownloadTimer = setTimeout(() => {
             saveToGallery();
@@ -1057,7 +1183,7 @@
 
       setTimeout(() => {
         URL.revokeObjectURL(url);
-        showToast("Downloaded Successfully!");
+        showToast("Photo Downloaded Successfully!", "success", 3200);
       }, 300);
     }
 
