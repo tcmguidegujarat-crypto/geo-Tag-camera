@@ -83,7 +83,6 @@
       gap: 10px;
     }
 
-    /* Small Satellite Map */
     #mini-map {
       display: block;
       width: 90px;
@@ -223,12 +222,43 @@
 
     #canvas { display: none; }
 
+    /* Forced Landscape UI Layout (camera stays untouched) */
+    #app.force-landscape {
+      flex-direction: row;
+    }
+
+    #app.force-landscape header {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: calc(100% - 100px);
+      background: linear-gradient(to bottom, rgba(0, 0, 0, .7), transparent);
+    }
+
+    #app.force-landscape #controls {
+      width: 100px;
+      height: 100%;
+      flex-direction: column;
+      padding: 20px 0;
+    }
+
+    #app.force-landscape #zoom-widget {
+      right: 115px;
+    }
+
+    #app.force-landscape #overlay-box {
+      bottom: 15px;
+      left: 15px;
+      right: 115px;
+      max-width: 450px;
+    }
+
     @media (orientation: landscape) {
-      #app {
+      #app:not(.force-portrait) {
         flex-direction: row;
       }
 
-      header {
+      #app:not(.force-portrait) header {
         position: absolute;
         top: 0;
         left: 0;
@@ -236,18 +266,18 @@
         background: linear-gradient(to bottom, rgba(0, 0, 0, .7), transparent);
       }
 
-      #controls {
+      #app:not(.force-portrait) #controls {
         width: 100px;
         height: 100%;
         flex-direction: column;
         padding: 20px 0;
       }
 
-      #zoom-widget {
+      #app:not(.force-portrait) #zoom-widget {
         right: 115px;
       }
 
-      #overlay-box {
+      #app:not(.force-portrait) #overlay-box {
         bottom: 15px;
         left: 15px;
         right: 115px;
@@ -280,7 +310,7 @@
 
     <div id="view-wrapper">
 
-      <video id="video" autoplay playsinline></video>
+      <video id="video" autoplay playsinline muted></video>
 
       <div id="overlay-box">
 
@@ -358,12 +388,12 @@
     let orientationMode = "auto"; // "auto" | "portrait" | "landscape"
     let autoDownloadTimer = null;
 
+    const appEl = document.getElementById("app");
     const videoEl = document.getElementById("video");
     const canvasEl = document.getElementById("canvas");
     const zoomSlider = document.getElementById("zoom-slider");
     const zoomValueDisplay = document.getElementById("zoom-value");
     const toastEl = document.getElementById("toast");
-    const orientBtn = document.getElementById("orient-btn");
     const orientLabel = document.getElementById("orient-label");
     const shutterBtn = document.getElementById("shutter-btn");
     const switchBtn = document.getElementById("switch-btn");
@@ -380,53 +410,36 @@
       }, 3000);
     }
 
-    async function setOrientationMode(mode) {
+    function applyOrientationUI(mode) {
       orientationMode = mode;
-      orientLabel.textContent =
-        mode === "auto" ? "Auto" : mode === "portrait" ? "Portrait" : "Landscape";
+      appEl.classList.remove("force-landscape", "force-portrait");
 
-      try {
-        if (screen.orientation && screen.orientation.lock) {
-          if (mode === "portrait") {
-            await screen.orientation.lock("portrait-primary");
-          } else if (mode === "landscape") {
-            await screen.orientation.lock("landscape-primary");
-          } else if (screen.orientation.unlock) {
-            screen.orientation.unlock();
-          }
-        }
-      } catch (e) {}
-
-      if (mode === "portrait") {
-        document.getElementById("app").style.flexDirection = "column";
-      } else if (mode === "landscape") {
-        document.getElementById("app").style.flexDirection = "row";
+      if (mode === "landscape") {
+        appEl.classList.add("force-landscape");
+        orientLabel.textContent = "Landscape";
+      } else if (mode === "portrait") {
+        appEl.classList.add("force-portrait");
+        orientLabel.textContent = "Portrait";
       } else {
-        document.getElementById("app").style.flexDirection = "";
+        orientLabel.textContent = "Auto";
+      }
+
+      if (videoStream && videoEl.paused) {
+        videoEl.play().catch(() => {});
       }
     }
 
-    async function cycleOrientation() {
+    function cycleOrientation() {
       const next =
         orientationMode === "auto"
-          ? "portrait"
-          : orientationMode === "portrait"
           ? "landscape"
+          : orientationMode === "landscape"
+          ? "portrait"
           : "auto";
 
-      await setOrientationMode(next);
-      showToast(`Orientation: ${orientLabel.textContent}`);
+      applyOrientationUI(next);
+      showToast(`Layout: ${orientLabel.textContent}`);
     }
-
-    window.addEventListener("deviceorientation", (e) => {
-      if (orientationMode !== "auto" || typeof e.gamma !== "number") return;
-      const normalizedAngle = ((e.gamma % 360) + 360) % 360;
-      if (Math.abs(normalizedAngle - 300) <= 12) {
-        document.getElementById("app").style.transform = "rotate(300deg)";
-      } else {
-        document.getElementById("app").style.transform = "";
-      }
-    });
 
     async function killCameraTracks() {
       if (videoStream) {
@@ -434,7 +447,7 @@
         tracks.forEach((track) => track.stop());
         videoStream = null;
         videoEl.srcObject = null;
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await new Promise((resolve) => setTimeout(resolve, 300));
       }
     }
 
@@ -618,7 +631,6 @@
         mapSize
       );
 
-      // Location marker
       miniMapCtx.beginPath();
       miniMapCtx.arc(90, 90, 7, 0, Math.PI * 2);
       miniMapCtx.fillStyle = "#ff3030";
@@ -627,7 +639,6 @@
       miniMapCtx.strokeStyle = "#ffffff";
       miniMapCtx.stroke();
 
-      // Map attribution
       miniMapCtx.fillStyle = "rgba(0,0,0,.65)";
       miniMapCtx.fillRect(112, 164, 66, 15);
       miniMapCtx.fillStyle = "#fff";
@@ -1081,6 +1092,9 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         triggerLocationPoll();
+        if (videoStream && videoEl.paused) {
+          videoEl.play().catch(() => {});
+        }
       }
     });
 
