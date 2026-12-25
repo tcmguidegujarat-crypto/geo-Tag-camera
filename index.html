@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="gu">
 <head>
@@ -333,15 +332,11 @@
         <div></div>
       </div>
 
-      <button class="ctrl-btn" id="dl-btn"
-        onclick="saveToGallery()"
-        style="opacity: 0.5; pointer-events: none;">
-
+      <button class="ctrl-btn" id="orient-btn" onclick="cycleOrientation()">
         <svg viewBox="0 0 24 24">
-          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+          <path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/>
         </svg>
-
-        Download
+        <span id="orient-label">Auto</span>
       </button>
 
     </div>
@@ -360,13 +355,16 @@
     let baseImageBlob = null;
     let initialTouchDist = 0;
     let locationRequestActive = false;
+    let orientationMode = "auto"; // "auto" | "portrait" | "landscape"
+    let autoDownloadTimer = null;
 
     const videoEl = document.getElementById("video");
     const canvasEl = document.getElementById("canvas");
     const zoomSlider = document.getElementById("zoom-slider");
     const zoomValueDisplay = document.getElementById("zoom-value");
     const toastEl = document.getElementById("toast");
-    const dlBtn = document.getElementById("dl-btn");
+    const orientBtn = document.getElementById("orient-btn");
+    const orientLabel = document.getElementById("orient-label");
     const shutterBtn = document.getElementById("shutter-btn");
     const switchBtn = document.getElementById("switch-btn");
     const viewWrapper = document.getElementById("view-wrapper");
@@ -381,6 +379,54 @@
         toastEl.style.display = "none";
       }, 3000);
     }
+
+    async function setOrientationMode(mode) {
+      orientationMode = mode;
+      orientLabel.textContent =
+        mode === "auto" ? "Auto" : mode === "portrait" ? "Portrait" : "Landscape";
+
+      try {
+        if (screen.orientation && screen.orientation.lock) {
+          if (mode === "portrait") {
+            await screen.orientation.lock("portrait-primary");
+          } else if (mode === "landscape") {
+            await screen.orientation.lock("landscape-primary");
+          } else if (screen.orientation.unlock) {
+            screen.orientation.unlock();
+          }
+        }
+      } catch (e) {}
+
+      if (mode === "portrait") {
+        document.getElementById("app").style.flexDirection = "column";
+      } else if (mode === "landscape") {
+        document.getElementById("app").style.flexDirection = "row";
+      } else {
+        document.getElementById("app").style.flexDirection = "";
+      }
+    }
+
+    async function cycleOrientation() {
+      const next =
+        orientationMode === "auto"
+          ? "portrait"
+          : orientationMode === "portrait"
+          ? "landscape"
+          : "auto";
+
+      await setOrientationMode(next);
+      showToast(`Orientation: ${orientLabel.textContent}`);
+    }
+
+    window.addEventListener("deviceorientation", (e) => {
+      if (orientationMode !== "auto" || typeof e.gamma !== "number") return;
+      const normalizedAngle = ((e.gamma % 360) + 360) % 360;
+      if (Math.abs(normalizedAngle - 300) <= 12) {
+        document.getElementById("app").style.transform = "rotate(300deg)";
+      } else {
+        document.getElementById("app").style.transform = "";
+      }
+    });
 
     async function killCameraTracks() {
       if (videoStream) {
@@ -618,7 +664,6 @@
         document.getElementById("lbl-address").textContent =
           "📍 Finding village name...";
 
-        // Satellite map update
         updateSatelliteMap(
           geoPosition.latitude,
           geoPosition.longitude
@@ -713,7 +758,6 @@
         const data = await res.json();
         const addr = data.address || {};
 
-        // Prefer village-level names first
         const village =
           addr.village ||
           addr.hamlet ||
@@ -813,193 +857,189 @@
     // CAPTURE PHOTO
     // ---------------------------------------
 
-   
-async function performCapture() {
+    async function performCapture() {
 
-  if (!videoStream) return;
+      if (!videoStream) return;
 
-  shutterBtn.classList.add("disabled");
-
-  const track = videoStream.getVideoTracks()[0];
-  const settings = track.getSettings();
-
-  const width = settings.width || videoEl.videoWidth;
-  const height = settings.height || videoEl.videoHeight;
-
-  canvasEl.width = width;
-  canvasEl.height = height;
-
-  const ctx = canvasEl.getContext("2d");
-
-  if (!track.getCapabilities?.().zoom && activeZoom > 1) {
-
-    const sw = width / activeZoom;
-    const sh = height / activeZoom;
-    const sx = (width - sw) / 2;
-    const sy = (height - sh) / 2;
-
-    ctx.drawImage(
-      videoEl,
-      sx, sy, sw, sh,
-      0, 0, width, height
-    );
-
-  } else {
-    ctx.drawImage(videoEl, 0, 0, width, height);
-  }
-
-  const latStr = geoPosition
-    ? geoPosition.latitude.toFixed(6)
-    : "--";
-
-  const lonStr = geoPosition
-    ? geoPosition.longitude.toFixed(6)
-    : "--";
-
-  const now = new Date();
-
-  const timeStr =
-    now.toLocaleDateString("en-GB") + " " +
-    now.toLocaleTimeString("en-US", {
-      hour12: false
-    });
-
-  const line1 = `📍 ${readableAddress}`;
-  const line2 = `Lat: ${latStr}°  Long: ${lonStr}°`;
-  const line3 = `Time: ${timeStr}`;
-  const line4 = `Powered by TCM Guide Gujarat`;
-
-  const maxDim = Math.max(width, height);
-  const margin = Math.round(0.025 * maxDim);
-  const padding = Math.round(0.02 * maxDim);
-
-  // Keep the complete overlay inside the photo
-  const maxBoxWidth = width - (margin * 2);
-
-  // Responsive satellite map size
-  const mapSize = Math.min(
-    Math.round(width * 0.18),
-    Math.round(maxDim * 0.15),
-    220
-  );
-
-  // Available width for text
-  const textAreaWidth =
-    maxBoxWidth - mapSize - (padding * 3) - 10;
-
-  // Responsive font size
-  let fontSize = Math.min(
-    Math.round(maxDim * 0.024),
-    Math.round(width * 0.025)
-  );
-
-  fontSize = Math.max(fontSize, 12);
-
-  let lineGap = Math.round(fontSize * 0.6);
-
-  // Reduce font size if any text is too wide
-  ctx.font = `bold ${fontSize}px sans-serif`;
-
-  const allLines = [line1, line2, line3, line4];
-
-  let maxTextWidth = Math.max(
-    ...allLines.map(line => ctx.measureText(line).width)
-  );
-
-  while (maxTextWidth > textAreaWidth && fontSize > 12) {
-
-    fontSize = Math.max(12, Math.floor(fontSize * 0.9));
-    lineGap = Math.round(fontSize * 0.6);
-
-    ctx.font = `bold ${fontSize}px sans-serif`;
-
-    maxTextWidth = Math.max(
-      ...allLines.map(line => ctx.measureText(line).width)
-    );
-  }
-
-  const boxWidth = maxBoxWidth;
-
-  const textHeight =
-    (fontSize * 4) + (lineGap * 3);
-
-  const boxHeight = Math.max(
-    mapSize + (padding * 2),
-    textHeight + (padding * 2)
-  );
-
-  const boxX = margin;
-  const boxY = height - boxHeight - margin;
-
-  // Background
-  ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
-  ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
-
-  // Satellite map
-  const mapX = boxX + padding;
-  const mapY = boxY + Math.round((boxHeight - mapSize) / 2);
-
-  try {
-    ctx.drawImage(
-      miniMapCanvas,
-      mapX,
-      mapY,
-      mapSize,
-      mapSize
-    );
-  } catch (e) {}
-
-  // Text beside map
-  const textX = mapX + mapSize + padding;
-  let currentY = boxY + padding + fontSize;
-
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#ffb300";
-  ctx.font = `bold ${fontSize}px sans-serif`;
-
-  ctx.fillText(line1, textX, currentY, textAreaWidth);
-
-  currentY += fontSize + lineGap;
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `500 ${fontSize}px sans-serif`;
-
-  ctx.fillText(line2, textX, currentY, textAreaWidth);
-
-  currentY += fontSize + lineGap;
-  ctx.fillText(line3, textX, currentY, textAreaWidth);
-
-  currentY += fontSize + lineGap;
-
-  ctx.fillStyle = "#ffb300";
-  ctx.font = `bold ${fontSize}px sans-serif`;
-
-  ctx.fillText(line4, textX, currentY, textAreaWidth);
-
-  canvasEl.toBlob(
-    (blob) => {
-
-      if (!blob) {
-        shutterBtn.classList.remove("disabled");
-        showToast("Photo Capture Failed");
-        return;
+      shutterBtn.classList.add("disabled");
+      if (autoDownloadTimer) {
+        clearTimeout(autoDownloadTimer);
+        autoDownloadTimer = null;
       }
 
-      baseImageBlob = blob;
+      const track = videoStream.getVideoTracks()[0];
+      const settings = track.getSettings();
 
-      dlBtn.style.opacity = "1";
-      dlBtn.style.pointerEvents = "auto";
+      const width = settings.width || videoEl.videoWidth;
+      const height = settings.height || videoEl.videoHeight;
 
-      shutterBtn.classList.remove("disabled");
+      canvasEl.width = width;
+      canvasEl.height = height;
 
-      showToast("Captured successfully!");
+      const ctx = canvasEl.getContext("2d");
 
-    },
-    "image/jpeg",
-    0.95
-  );
-}
+      if (!track.getCapabilities?.().zoom && activeZoom > 1) {
 
+        const sw = width / activeZoom;
+        const sh = height / activeZoom;
+        const sx = (width - sw) / 2;
+        const sy = (height - sh) / 2;
+
+        ctx.drawImage(
+          videoEl,
+          sx, sy, sw, sh,
+          0, 0, width, height
+        );
+
+      } else {
+        ctx.drawImage(videoEl, 0, 0, width, height);
+      }
+
+      const latStr = geoPosition
+        ? geoPosition.latitude.toFixed(6)
+        : "--";
+
+      const lonStr = geoPosition
+        ? geoPosition.longitude.toFixed(6)
+        : "--";
+
+      const now = new Date();
+
+      const timeStr =
+        now.toLocaleDateString("en-GB") + " " +
+        now.toLocaleTimeString("en-US", {
+          hour12: false
+        });
+
+      const line1 = `📍 ${readableAddress}`;
+      const line2 = `Lat: ${latStr}°  Long: ${lonStr}°`;
+      const line3 = `Time: ${timeStr}`;
+      const line4 = `Powered by TCM Guide Gujarat`;
+
+      const maxDim = Math.max(width, height);
+      const margin = Math.round(0.025 * maxDim);
+      const padding = Math.round(0.02 * maxDim);
+
+      const maxBoxWidth = width - (margin * 2);
+
+      const mapSize = Math.min(
+        Math.round(width * 0.18),
+        Math.round(maxDim * 0.15),
+        220
+      );
+
+      const textAreaWidth =
+        maxBoxWidth - mapSize - (padding * 3) - 10;
+
+      let fontSize = Math.min(
+        Math.round(maxDim * 0.024),
+        Math.round(width * 0.025)
+      );
+
+      fontSize = Math.max(fontSize, 12);
+
+      let lineGap = Math.round(fontSize * 0.6);
+
+      ctx.font = `bold ${fontSize}px sans-serif`;
+
+      const allLines = [line1, line2, line3, line4];
+
+      let maxTextWidth = Math.max(
+        ...allLines.map(line => ctx.measureText(line).width)
+      );
+
+      while (maxTextWidth > textAreaWidth && fontSize > 12) {
+
+        fontSize = Math.max(12, Math.floor(fontSize * 0.9));
+        lineGap = Math.round(fontSize * 0.6);
+
+        ctx.font = `bold ${fontSize}px sans-serif`;
+
+        maxTextWidth = Math.max(
+          ...allLines.map(line => ctx.measureText(line).width)
+        );
+      }
+
+      const boxWidth = maxBoxWidth;
+
+      const textHeight =
+        (fontSize * 4) + (lineGap * 3);
+
+      const boxHeight = Math.max(
+        mapSize + (padding * 2),
+        textHeight + (padding * 2)
+      );
+
+      const boxX = margin;
+      const boxY = height - boxHeight - margin;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+      ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+
+      const mapX = boxX + padding;
+      const mapY = boxY + Math.round((boxHeight - mapSize) / 2);
+
+      try {
+        ctx.drawImage(
+          miniMapCanvas,
+          mapX,
+          mapY,
+          mapSize,
+          mapSize
+        );
+      } catch (e) {}
+
+      const textX = mapX + mapSize + padding;
+      let currentY = boxY + padding + fontSize;
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffb300";
+      ctx.font = `bold ${fontSize}px sans-serif`;
+
+      ctx.fillText(line1, textX, currentY, textAreaWidth);
+
+      currentY += fontSize + lineGap;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `500 ${fontSize}px sans-serif`;
+
+      ctx.fillText(line2, textX, currentY, textAreaWidth);
+
+      currentY += fontSize + lineGap;
+      ctx.fillText(line3, textX, currentY, textAreaWidth);
+
+      currentY += fontSize + lineGap;
+
+      ctx.fillStyle = "#ffb300";
+      ctx.font = `bold ${fontSize}px sans-serif`;
+
+      ctx.fillText(line4, textX, currentY, textAreaWidth);
+
+      canvasEl.toBlob(
+        (blob) => {
+
+          if (!blob) {
+            shutterBtn.classList.remove("disabled");
+            showToast("Photo Capture Failed");
+            return;
+          }
+
+          baseImageBlob = blob;
+
+          shutterBtn.classList.remove("disabled");
+
+          showToast("Captured! Downloading in 2s...");
+
+          autoDownloadTimer = setTimeout(() => {
+            saveToGallery();
+            autoDownloadTimer = null;
+          }, 2000);
+
+        },
+        "image/jpeg",
+        0.95
+      );
+    }
 
     // ---------------------------------------
     // DOWNLOAD PHOTO
